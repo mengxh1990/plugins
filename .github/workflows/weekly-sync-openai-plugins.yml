@@ -1,0 +1,51 @@
+name: Weekly sync OpenAI plugins marketplace
+
+on:
+  schedule:
+    # Sundays at 18:20 UTC, Mondays 02:20 Asia/Shanghai.
+    - cron: '20 18 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork branch
+        uses: actions/checkout@v4
+        with:
+          ref: codex-marketplace
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge upstream main and keep marketplace name
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/openai/plugins.git || git remote set-url upstream https://github.com/openai/plugins.git
+          git fetch upstream main
+          git merge --no-edit upstream/main || {
+            git merge --abort || true
+            echo "Automatic upstream merge failed. Please resolve conflicts manually." >&2
+            exit 1
+          }
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path('.agents/plugins/marketplace.json')
+          data = json.loads(p.read_text())
+          data['name'] = 'openai-curated-git'
+          iface = data.setdefault('interface', {})
+          iface['displayName'] = 'OpenAI Curated Git'
+          p.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n')
+          PY
+          if ! git diff --quiet; then
+            git add .agents/plugins/marketplace.json
+            git commit -m "chore: keep Codex marketplace name"
+          fi
+          git push origin codex-marketplace
